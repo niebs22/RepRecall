@@ -458,7 +458,7 @@ setIsChrome(chrome)
                 {/* 2026 Wrapped */}
         {(() => {
           const now = new Date()
-          const show = now >= new Date('2026-12-15T00:00:00') && now < new Date('2027-01-11T00:00:00') && totalSessions > 0
+          const show = now >= new Date('2026-12-14T00:00:00') && now < new Date('2027-01-11T00:00:00') && totalSessions > 0
           if (!show) return null
           const short = gymName.replace(/\s+gym$/i, '')
           return (
