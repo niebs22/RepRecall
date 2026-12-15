@@ -40,6 +40,15 @@ export default function Wrapped() {
       const branding = Array.isArray(gym?.gym_branding) ? gym.gym_branding[0] : gym?.gym_branding
       if (branding?.primary_color) setBrandColor(branding.primary_color)
 
+      let gymMachineCount = 0
+      if (member?.gym_id) {
+        const { count } = await supabase
+          .from('machines')
+          .select('id', { count: 'exact', head: true })
+          .eq('gym_id', member.gym_id)
+        gymMachineCount = count || 0
+      }
+
       const { data: profile } = await supabase.from('profiles').select('full_name').eq('id', user.id).single()
       setFirstName((profile?.full_name || user.user_metadata?.full_name || '').split(' ')[0])
 
@@ -47,7 +56,7 @@ export default function Wrapped() {
       for (let from = 0; ; from += 1000) {
         const { data } = await supabase
           .from('workouts')
-          .select('created_at, weight, reps, exercise_name, machine_id, is_bodyweight, machines!workouts_machine_id_fkey(name)')
+          .select('created_at, weight, reps, exercise_name, machine_id, is_bodyweight, notes, machines!workouts_machine_id_fkey(name)')
           .eq('user_id', user.id)
           .gte('created_at', `${YEAR}-01-01`)
           .order('created_at', { ascending: true })
@@ -62,12 +71,17 @@ export default function Wrapped() {
       const weekCounts: Record<string, Set<string>> = {}
       const machineDays: Record<string, { name: string; days: Set<string> }> = {}
       const exercises: Record<string, { name: string; byDay: Record<string, number> }> = {}
+      const startHours: number[] = []
+      const dayVolume: Record<string, number> = {}
+      const noteList: string[] = []
 
       rows.forEach((w: any) => {
         const d = toUTC(w.created_at)
         if (d.getFullYear() !== YEAR) return
         const day = d.toLocaleDateString('en-CA', { timeZone: tz })
+        if (!days.has(day)) startHours.push(parseInt(d.toLocaleString('en-US', { hour: 'numeric', hour12: false, timeZone: tz })) % 24)
         days.add(day)
+        if (w.notes && w.notes.trim().length >= 8) noteList.push(w.notes.trim())
         const local = new Date(day + 'T12:00:00')
         const monday = new Date(local)
         monday.setDate(local.getDate() - ((local.getDay() + 6) % 7))
@@ -82,7 +96,7 @@ export default function Wrapped() {
         const wt = parseFloat(w.weight) || 0
         const rp = parseInt(w.reps) || 0
         if (!w.is_bodyweight && wt > 0) {
-          if (rp > 0) total += wt * rp
+          if (rp > 0) { total += wt * rp; dayVolume[day] = (dayVolume[day] || 0) + wt * rp }
           const key = (w.machine_id || '') + '|' + (w.exercise_name || mName)
           if (!exercises[key]) exercises[key] = { name: w.exercise_name || mName, byDay: {} }
           exercises[key].byDay[day] = Math.max(exercises[key].byDay[day] || 0, wt)
@@ -92,11 +106,11 @@ export default function Wrapped() {
       let prs = 0
       let jump: any = null
       Object.values(exercises).forEach(ex => {
-        const sortedDays = Object.keys(ex.byDay).sort()
-        if (sortedDays.length < 2) return
-        const first = ex.byDay[sortedDays[0]]
+        const exDays = Object.keys(ex.byDay).sort()
+        if (exDays.length < 2) return
+        const first = ex.byDay[exDays[0]]
         let bestW = first
-        sortedDays.slice(1).forEach(d => {
+        exDays.slice(1).forEach(d => {
           if (ex.byDay[d] > bestW) { prs++; bestW = ex.byDay[d] }
         })
         const gain = bestW - first
@@ -130,7 +144,34 @@ export default function Wrapped() {
         }
       }
 
-      setStats({ total: Math.round(total), sessions: days.size, bestWeek, favorites, jump, prs, grid, since: sortedDays[0] })
+      const hourCounts: Record<number, number> = {}
+      startHours.forEach(h => { hourCounts[h] = (hourCounts[h] || 0) + 1 })
+      const topHour = Object.keys(hourCounts).length
+        ? Number(Object.entries(hourCounts).sort((a, b) => b[1] - a[1])[0][0])
+        : null
+      const persona = topHour === null ? null
+        : topHour >= 4 && topHour < 8 ? { title: 'Early Bird', line: 'You train before most people wake up.' }
+        : topHour >= 8 && topHour < 11 ? { title: 'Morning Crew', line: 'Coffee, then iron.' }
+        : topHour >= 11 && topHour < 14 ? { title: 'Lunch Breaker', line: 'Who needs lunch when you have a bench?' }
+        : topHour >= 14 && topHour < 18 ? { title: 'Afternoon Lifter', line: 'You own the afternoon shift.' }
+        : topHour >= 18 && topHour < 21 ? { title: 'After-Work Warrior', line: 'Work hard, then lift harder.' }
+        : { title: 'Night Owl', line: 'The gym is quiet. You are not.' }
+      const hourLabel = topHour === null ? '' : `${topHour % 12 === 0 ? 12 : topHour % 12}${topHour < 12 ? 'am' : 'pm'}`
+
+      let monster = { day: '', lbs: 0 }
+      Object.entries(dayVolume).forEach(([d, v]) => { if (v > monster.lbs) monster = { day: d, lbs: Math.round(v) } })
+
+      const quote = noteList.filter(n => n.length <= 120).sort((a, b) => b.length - a.length)[0] || null
+
+      const weeksActive = sortedDays.length
+        ? Math.max(1, (Date.now() - new Date(sortedDays[0] + 'T12:00:00').getTime()) / (7 * 86400000))
+        : 1
+      const pace2027 = Math.max(10, Math.round(((days.size / weeksActive) * 52) / 5) * 5)
+
+      setStats({
+        total: Math.round(total), sessions: days.size, bestWeek, favorites, jump, prs, grid, since: sortedDays[0],
+        persona, hourLabel, monster, quote, explored: Object.keys(machineDays).length, gymMachineCount, pace2027
+      })
       setLoading(false)
     }
     load()
@@ -146,7 +187,13 @@ export default function Wrapped() {
   const short = gymName.replace(/\s+gym$/i, '')
   const screens: string[] = !s || s.sessions === 0
     ? ['empty']
-    : ['total', 'consistency', ...(s.sessions >= 5 && s.favorites.length ? ['favorite'] : []), ...(s.jump ? ['pr'] : []), 'share']
+    : ['total', 'consistency',
+       ...(s.persona && s.sessions >= 3 ? ['persona'] : []),
+       ...(s.sessions >= 5 && s.favorites.length ? ['favorite'] : []),
+       ...(s.monster.lbs > 0 && s.sessions >= 2 ? ['monster'] : []),
+       ...(s.jump ? ['pr'] : []),
+       ...(s.quote ? ['words'] : []),
+       'challenge', 'share']
   const cur = screens[Math.min(step, screens.length - 1)]
   const elephants = s ? s.total / 9000 : 0
   const eleText = elephants >= 10 ? String(Math.round(elephants)) : elephants.toFixed(1)
@@ -165,8 +212,8 @@ export default function Wrapped() {
     } catch {}
   }
 
-  const bg = cur === 'consistency' ? 'linear-gradient(170deg, rgba(107,75,201,0.38) 0%, #080808 70%)'
-    : cur === 'pr' ? 'linear-gradient(170deg, rgba(0,196,180,0.28) 0%, #080808 70%)'
+  const bg = cur === 'consistency' || cur === 'words' ? 'linear-gradient(170deg, rgba(107,75,201,0.38) 0%, #080808 70%)'
+    : cur === 'pr' || cur === 'persona' ? 'linear-gradient(170deg, rgba(0,196,180,0.28) 0%, #080808 70%)'
     : cur === 'share' ? `linear-gradient(150deg, ${brandColor} 0%, ${hexToRgba(brandColor, 0.8)} 50%, #6B4BC9 100%)`
     : `linear-gradient(170deg, ${hexToRgba(brandColor, 0.3)} 0%, #080808 70%)`
   const label = { fontSize: '12px', fontWeight: 700, letterSpacing: '2px', textTransform: 'uppercase' as const, opacity: 0.75 }
@@ -227,6 +274,15 @@ export default function Wrapped() {
           </div>
         )}
 
+        {cur === 'persona' && (
+          <div className="flex-1">
+            <p style={label}>Your gym personality</p>
+            <p className="font-black mt-6" style={{fontSize: '48px', lineHeight: 1.05, color: '#00C4B4'}}>{s.persona.title}</p>
+            <p className="text-lg mt-4" style={{opacity: 0.85}}>{s.persona.line}</p>
+            <p className="text-base mt-10" style={{opacity: 0.8}}>Most of your sessions started around <b>{s.hourLabel}</b>.</p>
+          </div>
+        )}
+
         {cur === 'favorite' && (
           <div className="flex-1">
             <p style={label}>Your ride or die</p>
@@ -241,6 +297,24 @@ export default function Wrapped() {
                 </div>
               ))}
             </div>
+            {s.gymMachineCount > 0 && (
+              <p className="text-base mt-10" style={{opacity: 0.85}}>
+                You used <b style={{color: brandColor}}>{s.explored} of {s.gymMachineCount}</b> machines at {short}.
+                {s.gymMachineCount - s.explored > 0 ? ` ${s.gymMachineCount - s.explored} left to try in 2027.` : ' You tried them all.'}
+              </p>
+            )}
+          </div>
+        )}
+
+        {cur === 'monster' && (
+          <div className="flex-1">
+            <p style={label}>Your monster day</p>
+            <p className="text-2xl font-bold mt-6">
+              {new Date(s.monster.day + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}
+            </p>
+            <p className="font-black mt-4" style={{fontSize: '64px', lineHeight: 1, letterSpacing: '-2px', color: brandColor}}>{s.monster.lbs.toLocaleString()}</p>
+            <p className="text-lg mt-2" style={{opacity: 0.85}}>pounds in one day</p>
+            <p className="text-base mt-10" style={{opacity: 0.8}}>That's {(s.monster.lbs / 9000).toFixed(1)} elephants in a single day.</p>
           </div>
         )}
 
@@ -257,6 +331,24 @@ export default function Wrapped() {
             {s.prs > 0 && (
               <p className="text-base mt-10" style={{opacity: 0.8}}>{s.prs} personal record{s.prs === 1 ? '' : 's'} this year.</p>
             )}
+          </div>
+        )}
+
+        {cur === 'words' && (
+          <div className="flex-1">
+            <p style={label}>Your 2026, in your words</p>
+            <p className="font-bold mt-10" style={{fontSize: '30px', lineHeight: 1.25}}>“{s.quote}”</p>
+            <p className="text-sm mt-6" style={{opacity: 0.6}}>From your workout notes</p>
+          </div>
+        )}
+
+        {cur === 'challenge' && (
+          <div className="flex-1">
+            <p style={label}>Your 2027 challenge</p>
+            <p className="text-2xl font-bold mt-6">At your 2026 pace, you'd log</p>
+            <p className="font-black mt-3" style={{fontSize: '72px', lineHeight: 1, color: brandColor}}>{s.pace2027}</p>
+            <p className="text-lg mt-2" style={{opacity: 0.85}}>sessions in 2027.</p>
+            <p className="text-xl font-bold mt-10">Think you can beat it?</p>
           </div>
         )}
 
@@ -277,6 +369,9 @@ export default function Wrapped() {
                 </div>
               ))}
             </div>
+            {s.persona && (
+              <p className="text-base mt-8" style={{opacity: 0.9}}>Gym personality: <b>{s.persona.title}</b></p>
+            )}
             <div className="mt-auto pt-10">
               <button onClick={e => { e.stopPropagation(); share() }}
                 className="w-full py-3 rounded-full font-bold"
