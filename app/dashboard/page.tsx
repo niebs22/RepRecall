@@ -455,6 +455,23 @@ setIsChrome(chrome)
           </p>
         </div>
 
+                {/* 2026 Wrapped */}
+        {(() => {
+          const now = new Date()
+          const show = now >= new Date('2026-12-15T00:00:00') && now < new Date('2027-01-11T00:00:00') && totalSessions > 0
+          if (!show) return null
+          const short = gymName.replace(/\s+gym$/i, '')
+          return (
+            <a href="/wrapped" className="block rounded-2xl p-5 mb-4 relative overflow-hidden"
+              style={{background: `linear-gradient(135deg, ${brandColor} 0%, ${hexToRgba(brandColor, 0.75)} 50%, #6B4BC9 100%)`}}>
+              <p className="text-xl font-bold text-white">Your 2026 at {short}</p>
+              <p className="text-sm mt-1 mb-3" style={{color: 'rgba(255,255,255,0.9)'}}>See how much you lifted this year.</p>
+              <span className="inline-block text-sm font-bold px-4 py-1.5 rounded-full" style={{background: '#FFFFFF', color: '#111111'}}>Open →</span>
+              <span className="absolute font-black" style={{right: '-6px', bottom: '-22px', fontSize: '86px', color: 'rgba(255,255,255,0.15)', lineHeight: 1}}>2026</span>
+            </a>
+          )
+        })()}
+
         {/* Install banner */}
         {showInstallBanner && (
           <div className="rounded-2xl p-4 mb-4" style={{background: 'linear-gradient(180deg, #1A1A1A 0%, #111111 100%)', border: '1px solid #FFEA00'}}>
