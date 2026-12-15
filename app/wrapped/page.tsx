@@ -56,7 +56,7 @@ export default function Wrapped() {
       for (let from = 0; ; from += 1000) {
         const { data } = await supabase
           .from('workouts')
-          .select('created_at, weight, reps, exercise_name, machine_id, is_bodyweight, notes, machines!workouts_machine_id_fkey(name)')
+          .select('created_at, weight, reps, exercise_name, machine_id, is_bodyweight, notes, machines!workouts_machine_id_fkey(name, gym_id)')
           .eq('user_id', user.id)
           .gte('created_at', `${YEAR}-01-01`)
           .order('created_at', { ascending: true })
@@ -78,6 +78,7 @@ export default function Wrapped() {
       rows.forEach((w: any) => {
         const d = toUTC(w.created_at)
         if (d.getFullYear() !== YEAR) return
+        if (member?.gym_id && w.machines?.gym_id !== member.gym_id) return
         const day = d.toLocaleDateString('en-CA', { timeZone: tz })
         if (!days.has(day)) startHours.push(parseInt(d.toLocaleString('en-US', { hour: 'numeric', hour12: false, timeZone: tz })) % 24)
         days.add(day)
